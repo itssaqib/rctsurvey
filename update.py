@@ -36,6 +36,7 @@ P = lambda *a: os.path.join(HERE, *a)
 STATE = P("state", "people.csv")
 NUMBERS = P("state", "number_changes.csv")
 REOPEN = P("state", "contact_again.csv")
+STOP = P("state", "do_not_contact.csv")
 SAME = P("state", "same_person.csv")
 LINKS = P("state", "response_links.csv")
 STATE_COLS = ["phone", "participant_id", "enumerator", "first_seen", "source",
@@ -275,6 +276,16 @@ def load_contact_again():
     return {r.participant_id.strip(): norm_day(r.date) for _, r in ch.iterrows()}
 
 
+def load_do_not_contact():
+    """state/do_not_contact.csv (participant_id,date,note): the team decided that no enumerator contacts
+    someone again, e.g. a person who registered twice under two enumerators (team decision, 30 Nov). From that
+    date the person shows as refused (do not contact) on every list. Waves done before it count as usual;
+    a follow-up finished on or after it is not paid automatically (hold, shown to ADMIN only).
+    Deleting the line undoes it."""
+    ch = read_team_list(STOP, ["participant_id", "date", "note"])
+    return {r.participant_id.strip(): norm_day(r.date) for _, r in ch.iterrows()}
+
+
 def apply_same_person(state, known):
     """state/same_person.csv (keep_id,other_id,date,note): two IDs are one person, e.g. the main survey
     from one number and a follow-up from another. other_id is folded into keep_id: survey answers from
@@ -311,6 +322,7 @@ def main():
     new_number, merged = apply_number_changes(state, known)
     same, extra_numbers = apply_same_person(state, known)
     reopen = load_contact_again()
+    stop = load_do_not_contact()
 
     files = sorted((f for f in glob.glob(P("inputs", "*.xlsx")) + glob.glob(P("inputs", "*.csv"))
                     if not os.path.basename(f).startswith("~$")),     # Excel lock file of an open export
@@ -493,7 +505,8 @@ def main():
         mine = logs.get(s.participant_id, []) + [l for j, k in merged.items() if k == i for l in logs.get(pid_of[j], [])]
         mine += [dict(l, other_id=pid_of[j]) for j, k in same.items() if k == i for l in logs.get(pid_of[j], [])]
         p = build_person(i, s, main.get(i, []), fu["fu2"].get(i), fu["fu4"].get(i),
-                         sorted(mine, key=lambda x: x["time"]), new_number.get(i), reopen.get(s.participant_id, ""))
+                         sorted(mine, key=lambda x: x["time"]), new_number.get(i), reopen.get(s.participant_id, ""),
+                         stop.get(s.participant_id, ""))
         # the other numbers this person used: the portal's search finds them by these too
         p["other_phones"] = sorted(nums.get(i, set()) - {p["phone"], p["old_phone"]})
         people.append(p)
@@ -558,8 +571,9 @@ def main():
                  CFG.get("pay_fu2", 200), sum(p["pay2"]["status"] == "due" for p in people),
                  sum(p["pay2"]["status"] == "paid" for p in people), CFG.get("pay_fu4", 150),
                  sum(p["pay4"]["status"] == "due" for p in people), sum(p["pay4"]["status"] == "paid" for p in people)),
-             "Payments on hold (follow-up done, no main survey under this number): "
+             "Payments on hold (follow-up done, no main survey under this number, or done after a do-not-contact date): "
              + (", ".join(p["pid"] for p in people if "hold" in (p["pay2"]["status"], p["pay4"]["status"])) or "none"),
+             "Do not contact (state/do_not_contact.csv): " + (", ".join(sorted(stop)) or "none"),
              f"Number changes: {len(new_number)}   duplicate registrations merged: "
              + (", ".join(f"{pid_of[j]} -> {pid_of[i]}" for j, i in merged.items()) or "none"),
              "Same person (state/same_person.csv): IDs "
@@ -640,7 +654,7 @@ def load_call_log(sec):
     return out
 
 
-def build_person(i, s, mains, fu2, fu4, logs, number=None, reopen=""):
+def build_person(i, s, mains, fu2, fu4, logs, number=None, reopen="", stop=""):
     fmt = lambda t: "" if t is None or pd.isna(t) else pd.Timestamp(t).strftime("%Y-%m-%d")
     phone, since = number or (s.phone, "")         # contact number (after a number change) and since when
     # ---- main survey: best attempt
@@ -728,6 +742,9 @@ def build_person(i, s, mains, fu2, fu4, logs, number=None, reopen=""):
     # a refusal logged before the team's "contact again" date (state/contact_again.csv) no longer applies
     valid = [l for l in last_call if l.get("day", "") >= reopen]
     refused = bool(valid and "refused" in parts(valid[-1])) or "refused" in tag_set(valid)
+    # the team's do-not-contact list (state/do_not_contact.csv) counts as a refusal from its date
+    stopped = bool(stop) and stop <= TODAY.isoformat()
+    refused = refused or stopped
     wrong = "wrong_number" in tags or bool(last and last in now_calls and "wrong_number" in parts(last))
 
     def pay(w, amount):
@@ -739,8 +756,10 @@ def build_person(i, s, mains, fu2, fu4, logs, number=None, reopen=""):
                         ref=p.get("reference", ""), method=p.get("method", ""), number=p.get("pay_number", ""))
         if rec and rec["done"]:
             # follow-up done but no main survey / video under this number: not treated, so the payment
-            # waits until the enumerator finds out which number they used (team decision, 1 Nov)
-            return dict(status="due" if compliance else "hold", amount=amount, date=fmt(rec["date"]), ref="",
+            # waits until the enumerator finds out which number they used (team decision, 1 Nov).
+            # On the do-not-contact list, a follow-up finished on or after its date waits for the team too.
+            late = stopped and fmt(rec["date"]) >= stop
+            return dict(status="due" if compliance and not late else "hold", amount=amount, date=fmt(rec["date"]), ref="",
                         method=rec["pay_method"], number=rec["pay_number"] or phone)
         return dict(status="not_due", amount=amount, date="", ref="", method="", number="")
 
