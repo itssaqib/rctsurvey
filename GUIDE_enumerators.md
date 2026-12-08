@@ -17,6 +17,8 @@
    * After every call or message press **✎ Log call**, choose what happened (*WhatsApp sent* or
      *SMS sent*, and the call result if you called), add tags
      (e.g. *Call back*), a next call date if they asked, and a short note. Press **Save**.
+     If a payment failed because the account details were wrong, write the correct account number,
+     account title and JazzCash / EasyPaisa in the note: the payment firm reads your notes.
    * The number in front of a name is the **priority**. Tap it to see what it means.
      **1** = main survey finished and watched the video for 3 minutes or more. **2** = main survey 80–99% and
      watched 3 minutes or more. **3** = finished, watched less. **4** = 80–99%, watched less. Start with 1,

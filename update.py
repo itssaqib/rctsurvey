@@ -495,6 +495,7 @@ def main():
 
     # ---------------- statuses
     people = []
+    hist = {}                 # each person's whole call history (their "calls" keep only the last 8 entries)
     pid_of = state.participant_id.to_dict()
     nums = {}                 # every number that leads to a person (new number, same person, second registration)
     for ph, k in known.items():
@@ -504,9 +505,11 @@ def main():
             continue          # second registration of the same person: shown under their first ID
         mine = logs.get(s.participant_id, []) + [l for j, k in merged.items() if k == i for l in logs.get(pid_of[j], [])]
         mine += [dict(l, other_id=pid_of[j]) for j, k in same.items() if k == i for l in logs.get(pid_of[j], [])]
+        mine = sorted(mine, key=lambda x: x["time"])
         p = build_person(i, s, main.get(i, []), fu["fu2"].get(i), fu["fu4"].get(i),
-                         sorted(mine, key=lambda x: x["time"]), new_number.get(i), reopen.get(s.participant_id, ""),
+                         mine, new_number.get(i), reopen.get(s.participant_id, ""),
                          stop.get(s.participant_id, ""))
+        hist[p["pid"]] = mine
         # the other numbers this person used: the portal's search finds them by these too
         p["other_phones"] = sorted(nums.get(i, set()) - {p["phone"], p["old_phone"]})
         people.append(p)
@@ -530,11 +533,11 @@ def main():
               "pay_fu2": CFG.get("pay_fu2", 200), "pay_fu4": CFG.get("pay_fu4", 150)}
     hidden_admin = ("age", "under_18", "gender", "video_seen", "n_video_attempts", "watch_pct")
     target = lambda e: round(public["target"] / sum(slot(x) == slot(e) for x in ENUS))   # a split pair shares one
+    # an enumerator sees only the calls of their own login (or its split pair) and payments: a second ID
+    # folded in from another enumerator's list (same_person.csv) must never show who else called the person
+    own_calls = lambda calls, e: [c for c in calls if c.get("enumerator") not in ENUS or slot(c["enumerator"]) == slot(e)]
     for e in ENUS:
-        # an enumerator sees only the calls of their own login (or its split pair) and payments: a second ID
-        # folded in from another enumerator's list (same_person.csv) must never show who else called the person
-        view = lambda p: dict({k: v for k, v in p.items() if k not in hidden_admin},
-                              calls=[c for c in p["calls"] if c.get("enumerator") not in ENUS or slot(c["enumerator"]) == slot(e)])
+        view = lambda p: dict({k: v for k, v in p.items() if k not in hidden_admin}, calls=own_calls(p["calls"], e))
         mine = [view(p) for p in people if p["enumerator"] == e]
         # the other login of a split pair (same enumerator, second WhatsApp number): found by search only, for
         # someone who writes to the other number; the card says which login to log the call in
@@ -547,13 +550,15 @@ def main():
                fu_before_main=[dict({k: v for k, v in x.items() if k != "i"}, pid=pid_of[x["i"]],
                                     enumerator=state.at[x["i"], "enumerator"]) for x in early],
                merged=[{"pid": pid_of[j], "into": pid_of[i]} for j, i in {**merged, **same}.items()])
-    # PAY login (payment firm): only people who completed a follow-up; payment details, no survey answers
+    # PAY login (payment firm): only people who completed a follow-up; payment details, no survey answers.
+    # Their history is the one their enumerator sees, all of it (not only the last 8 entries): enumerators write
+    # a corrected account number or account title in a note there (team request, 8 Dec)
     pay_keep = ("pid", "enumerator", "name", "phone", "district", "province", "compliance",
                 "fu2_status", "fu2_date", "fu4_status", "fu4_date", "pay2", "pay4")
-    payers = [dict({k: p[k] for k in pay_keep},
-                   calls=[c for c in p["calls"] if str(c.get("outcome", "")).startswith("paid")])
+    payers = [dict({k: p[k] for k in pay_keep}, calls=own_calls(hist[p["pid"]], p["enumerator"]))
               for p in people if p["pay2"]["status"] in ("due", "paid") or p["pay4"]["status"] in ("due", "paid")]
-    payobj = dict(public, role="pay", code="PAY", log_token=sec["PAY"]["log_token"], people=payers, enumerators=ENUS)
+    payobj = dict(public, role="pay", code="PAY", log_token=sec["PAY"]["log_token"], people=payers, enumerators=ENUS,
+                  split=SPLIT)
     json.dump(encrypt(payobj, sec["PAY"]["passphrase"]), open(P("docs", "data", "PAY.json.enc"), "w"))
     json.dump(encrypt(adm, sec["ADMIN"]["passphrase"]), open(P("docs", "data", "ADMIN.json.enc"), "w"))
     # public: the login list for the sign-in menu (a split login appears without a code change)

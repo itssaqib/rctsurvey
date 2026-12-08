@@ -5,7 +5,8 @@
  * Script Properties: TOKENS = the JSON from secrets/apps_script_tokens.json
  *
  * POST  one record (call log by an enumerator, or payment by PAY)  -> appended to sheet "calls"
- * GET   ?action=mine&code=ENU01&token=..  -> that login's records (live sync in the web page)
+ * GET   ?action=mine&code=ENU01&token=..  -> that login's records (live sync in the web page);
+ *       PAY gets the payments and every record with a note (its page shows those of its own list)
  * GET   ?action=export&token=<ADMIN>     -> everything (read by update.py)
  */
 const SHEET = "calls";
@@ -88,7 +89,8 @@ function doGet(e) {
   if (p.action === "export" && tok.ADMIN === p.token) return out_({ ok: true, rows: rows_() });
   if (p.action === "mine" && p.code && tok[p.code] === p.token) {
     let rows = rows_();
-    if (p.code === "PAY") rows = rows.filter((r) => /^paid_/.test(r.outcome));
+    // PAY: payments, and the notes enumerators write for it (e.g. a corrected account number or account title)
+    if (p.code === "PAY") rows = rows.filter((r) => /^paid_/.test(r.outcome) || r.note);
     else if (p.code !== "ADMIN") rows = rows.filter((r) => r.owner === p.code);
     return out_({ ok: true, rows: rows });
   }

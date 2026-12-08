@@ -34,7 +34,7 @@ const T = {
     nextCall: "Next call date (optional)", note: "Note (optional)", cancel: "Cancel", save: "Save",
     badPass: "Wrong code or passphrase.", noData: "No data file for this code yet.", allTags: "All tags",
     allEnus: "All enumerators", shown: "shown", call: "Call", wa: "WhatsApp", sms: "SMS", log: "Log call",
-    history: "History", noCalls: "Nothing logged yet.", savedOnline: "Saved.", savedLocal:
+    history: "History", notes: "notes", noCalls: "Nothing logged yet.", savedOnline: "Saved.", savedLocal:
     "Saved on this phone. It will be sent when you are online.", pending: "not yet synced",
     main: "Main", w2: "2-week", w4: "4-week", refresh: "Refresh", nextCallShort: "Next call",
     synced: "Live updates loaded", syncFail: "Could not load live updates (offline?)",
@@ -69,7 +69,7 @@ const T = {
     nextCall: "اگلی کال کی تاریخ (اختیاری)", note: "نوٹ (اختیاری)", cancel: "منسوخ", save: "محفوظ کریں",
     badPass: "کوڈ یا پاس فریز غلط ہے۔", noData: "اس کوڈ کی فائل ابھی موجود نہیں۔", allTags: "تمام ٹیگ",
     allEnus: "تمام انیومریٹرز", shown: "دکھائے گئے", call: "کال", wa: "واٹس ایپ", sms: "ایس ایم ایس", log: "کال درج کریں",
-    history: "تاریخ", noCalls: "ابھی کچھ درج نہیں۔", savedOnline: "محفوظ ہو گیا۔", savedLocal:
+    history: "تاریخ", notes: "نوٹ", noCalls: "ابھی کچھ درج نہیں۔", savedOnline: "محفوظ ہو گیا۔", savedLocal:
     "اس فون پر محفوظ ہے، انٹرنیٹ ملنے پر بھیج دیا جائے گا۔", pending: "ابھی سنک نہیں ہوا",
     main: "مرکزی سروے", w2: "2 ہفتے", w4: "4 ہفتے", refresh: "تازہ کریں", nextCallShort: "اگلی کال",
     synced: "تازہ معلومات آ گئیں", syncFail: "تازہ معلومات نہیں آ سکیں (انٹرنیٹ؟)",
@@ -266,6 +266,7 @@ const t = (k) => (T[lang][k] ?? T.en[k] ?? k);
 const lbl = (row) => (lang === "ur" ? row[2] : row[1]);
 const isPay = () => D && D.role === "pay";
 const isAdmin = () => D && D.role === "admin";
+const slotOf = (e) => (D.split || {})[e] || e;            // a split login (ENU06B) and its pair are one enumerator
 
 /* ---------------------------------------------------------------- crypto */
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -372,6 +373,8 @@ function applyLive(rows) {
     const pid = String(r.participant_id).replace(/\.0$/, "").padStart(6, "0");
     const p = byPid.get(pid);
     if (!p) continue;
+    // PAY sees what the person's own enumerator logged, as in its file: never a call from another list
+    if (isPay() && (D.enumerators || []).includes(r.enumerator) && slotOf(r.enumerator) !== slotOf(p.enumerator)) continue;
     p.calls = p.calls || [];
     if (p.calls.some((c) => c.log_id === r.log_id)) continue;
     r.next_call = normDay(r.next_call); r.day = normDay(r.time);
@@ -784,8 +787,11 @@ function personCard(p) {
     </div>
     <details class="hist"><summary>${t("history")} (${logs.length})</summary>${histList(logs)}</details></article>`;
 }
+/* the notes an enumerator wrote in the history, e.g. a corrected account number or account title (PAY reads them) */
+const enuNotes = (p) => logsFor(p).filter((l) => l.note && !String(l.outcome).startsWith("paid"));
 function payCard(p) {
-  const logs = logsFor(p).filter((l) => String(l.outcome).startsWith("paid"));
+  const logs = logsFor(p);         // the whole history, as the person's enumerator sees it (team request, 8 Dec)
+  const nNotes = enuNotes(p).length;
   const block = (w, label, doneDate) => {
     const pay = p[w];
     if (pay.status === "not_due") return "";
@@ -799,7 +805,7 @@ function payCard(p) {
     <div class="row1"><span class="nm">${esc(p.name) || "—"}</span><span class="meta">${p.pid} · ${p.phone} · ${p.enumerator}</span></div>
     ${[["pay2", t("pay2"), p.fu2_date], ["pay4", t("pay4"), p.fu4_date]]     // a payment still due above a paid one
       .sort((a, b) => (p[a[0]].status === "due" ? 0 : 1) - (p[b[0]].status === "due" ? 0 : 1)).map((x) => block(...x)).join("")}
-    <details class="hist"><summary>${t("history")} (${logs.length})</summary>${histList(logs)}</details></article>`;
+    <details class="hist"><summary>${t("history")} (${logs.length})${nNotes ? ` · <b>📝 ${nNotes} ${t("notes")}</b>` : ""}</summary>${histList(logs)}</details></article>`;
 }
 
 /* ---------------------------------------------------------------- call-log dialog */
@@ -871,7 +877,7 @@ function exportCsv() {
 }
 function exportPay() {
   const head = ["participant_id", "name", "wave", "amount_pkr", "method", "account_number", "survey_completed", "status",
-    "paid_date", "reference", "enumerator"];
+    "paid_date", "reference", "enumerator", "enumerator_notes"];
   const rows = [];
   for (const p of filtered()) for (const [w, label, d] of [["pay2", "2-week", p.fu2_date], ["pay4", "4-week", p.fu4_date]]) {
     const pay = p[w];
@@ -879,7 +885,9 @@ function exportPay() {
     if (filter === "paydue" && pay.status !== "due") continue;
     if (filter === "pay2due" && w !== "pay2") continue;
     if (filter === "pay4due" && w !== "pay4") continue;
-    rows.push([p.pid, p.name, label, pay.amount, pay.method, pay.number, d, pay.status, pay.date, pay.ref, p.enumerator]);
+    const notes = enuNotes(p).map((l) => `${normDay(l.day || l.time)} ${l.enumerator}: ${String(l.note).replace(/\s+/g, " ").trim()}`);
+    rows.push([p.pid, p.name, label, pay.amount, pay.method, pay.number, d, pay.status, pay.date, pay.ref, p.enumerator,
+      notes.join(" | ")]);
   }
   download(`payments_${filter}_${today()}.csv`, [head, ...rows]);
 }

@@ -5,7 +5,7 @@ A phone-friendly web page with three kinds of login:
 | Login | Who | Sees |
 |---|---|---|
 | ENU01 … ENU10 (+ split logins such as ENU06B) | enumerators | only their own participants: status, what to do next, Call / WhatsApp / SMS, call log |
-| PAY | payment firm (CANE Technologies) | only people whose payment is due or done: amount, method, account number; marks payments as paid |
+| PAY | payment firm (CANE Technologies) | only people whose payment is due or done: amount, method, account number, and their call history with the enumerator's notes (e.g. a corrected account number); marks payments as paid |
 | ADMIN | research team | everyone, per-enumerator table, problem flags |
 
 ## How it works — two kinds of information, two ways of updating
@@ -27,8 +27,9 @@ A phone-friendly web page with three kinds of login:
   `update.py` and push.
 * **Calls and payments** are rows in the Google Sheet. Every open page reads them
   automatically every 2 minutes and whenever it is reopened (the header shows "Live hh:mm"),
-  so a call logged by ENU03 or a payment marked by PAY shows for ENU03, PAY and ADMIN within
-  about 2 minutes; **Refresh** does it at once. Each enumerator sees the payments of their
+  so a call logged by ENU03 or a payment marked by PAY shows for ENU03 and ADMIN within
+  about 2 minutes, and for PAY too if the call has a note (calls without a note reach PAY with the
+  next push); **Refresh** does it at once. Each enumerator sees the payments of their
   own participants in the progress panel ("Paid / Waiting for payment").
 * After you push, open pages pick up the new survey statuses by themselves at the next
   automatic refresh. `update.py` also reads the whole Sheet, so they are
@@ -41,7 +42,8 @@ A phone-friendly web page with three kinds of login:
   send you the file, which you put in `inputs/` (name starting with `call_log`).
 * **Participant data are never readable on GitHub.** Each file in `docs/data/` is
   encrypted (AES-256-GCM, key from the passphrase with PBKDF2, 200,000 rounds).
-  Enumerators never see sect, age or survey answers. PAY sees only payment details.
+  Enumerators never see sect, age or survey answers. PAY sees only payment details and the call
+  history of those people (what their enumerator sees, notes included).
   `inputs/`, `state/` and `secrets/` are excluded by `.gitignore` — never remove those lines.
 
 ## One-time setup
@@ -221,6 +223,11 @@ paid** and enters the transaction ID → the payment shows as *Paid* for the enu
 and ADMIN straight away. PAY opens on **All due**: 2-week and 4-week payments together, oldest first,
 and a payment still due is shown above one already paid. The CSV of that tab has both waves (column
 `wave`); the 2-week and 4-week tabs give one wave each.
+When the account details are wrong (number, account title), the enumerator gets the right ones and writes
+them in the note of a **Log call** entry. PAY sees the whole history of its people, as their enumerator
+sees it (team request, 8 Dec): the card shows how many notes there are (📝), and the CSV has them in
+the column `enumerator_notes`. A new note reaches PAY within about 2 minutes once the 8 Dec `Code.gs`
+is deployed (it sends PAY every record with a note; the page shows those of its own people).
 A follow-up completed by someone with no main survey (or no video) under that number is
 **on hold**: PAY does not see it, and the enumerator is asked to find out which number they used
 for the main survey (then add it as a number change, or tell the team).
