@@ -470,7 +470,11 @@ function base() {
   const e = $("#enuSel").value;
   return D.people.filter((p) => !e || p.enumerator === e);
 }
-function render() { compCounts(); renderProgress(); renderStats(); renderAdmin(); renderTabs(); renderList(); }
+function render() {
+  compCounts(); renderProgress(); renderStats(); renderAdmin();
+  if (studyOf !== D) { studyOf = D; renderStudy(); }      // drawn again only when a new data file is loaded
+  renderTabs(); renderList();
+}
 /* the compliance tags show how many people (of the chosen enumerator) each one lists */
 function compCounts() {
   if (isPay()) return;
@@ -620,6 +624,164 @@ function renderAdmin() {
     });
     h.addEventListener("mouseleave", () => { tip.hidden = true; });
   });
+}
+
+/* ---- ADMIN: participants by video and baseline balance across the videos (update.py -> balance.py) ----
+   One row of sample buttons scopes both parts: saw a video / finished the main survey / 2-week done / 4-week
+   done. Each person counts once, under the first video they reached. A video picked in the table (or a dot in
+   the plot) is marked in every row of the plot. Video and characteristic names come with the data. */
+let studyOf = null, stage = "saw", pickArm = -1;
+const fmtP = (p) => (p == null ? "–" : p < 0.001 ? "<0.001" : p < 0.01 ? p.toFixed(3) : p.toFixed(2));
+const signed = (x) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(2);
+const vname = (v) => `${v.gender} · ${v.type} · ${v.frame}`;
+const isSig = (p) => p != null && p < 0.05;
+const otherVideos = (r, j) => (r.mean != null && r.m[j] != null && r.n > r.c[j] ? (r.mean * r.n - r.m[j] * r.c[j]) / (r.n - r.c[j]) : null);
+const studyStage = () => D.balance.stages.find((s) => s.key === stage) || D.balance.stages[0];
+function renderStudy() {
+  const box = $("#studyPanel"), V = D && D.videos, BAL = D && D.balance;
+  if (!isAdmin() || !Array.isArray(V) || !V.length || !BAL || !(BAL.stages || []).length) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  const S = studyStage();
+  stage = S.key;
+  if (pickArm >= V.length) pickArm = -1;
+
+  /* participants per video: messenger (gender, type) in rows, framing in columns */
+  const lines = [], frames = [];
+  V.forEach((v, j) => {
+    let r = lines.find((x) => x.gender === v.gender && x.type === v.type);
+    if (!r) lines.push(r = { gender: v.gender, type: v.type, cells: {} });
+    r.cells[v.frame] = j;
+    if (!frames.includes(v.frame)) frames.push(v.frame);
+  });
+  const n = (j) => V[j][S.key] || 0, sum = (js) => js.reduce((s, j) => s + (j == null ? 0 : n(j)), 0);
+  const max = Math.max(1, ...V.map((v, j) => n(j)));
+  const cell = (j) => {
+    if (j == null) return "<td></td>";
+    const v = V[j], k = n(j);
+    const pct = S.key !== "saw" && v.saw ? `<small>${Math.round((100 * k) / v.saw)}%</small>` : "";
+    const title = `${vname(v)}: saw it ${v.saw} · finished main ${v.main} · 2-week ${v.fu2} · 4-week ${v.fu4} · Sunni ${v.sunni}, Shia ${v.shia}, Non-sect ${v.nonsect}`;
+    return `<td><button type="button" class="vc${j === pickArm ? " on" : ""}" data-j="${j}" aria-pressed="${j === pickArm}" title="${esc(title)}"
+      style="background:color-mix(in srgb, var(--s1) ${Math.round((40 * k) / max)}%, var(--card))">${k.toLocaleString()}${pct}</button></td>`;
+  };
+  let body = "", lastG = "";
+  for (const r of lines) {
+    if (r.gender !== lastG) { body += `<tr class="vg"><th colspan="${frames.length + 2}">${esc(r.gender)} messenger</th></tr>`; lastG = r.gender; }
+    body += `<tr><th>${esc(r.type)}</th>${frames.map((f) => cell(r.cells[f])).join("")}<td class="tot">${sum(frames.map((f) => r.cells[f])).toLocaleString()}</td></tr>`;
+  }
+  const grid = `<div class="admin-scroll"><table class="vtab"><thead><tr><th>Messenger</th>${frames.map((f) => `<th>${esc(f)}</th>`).join("")}<th>Total</th></tr></thead>
+    <tbody>${body}</tbody><tfoot><tr><th>Total</th>${frames.map((f) => `<td>${sum(lines.map((r) => r.cells[f])).toLocaleString()}</td>`).join("")}
+    <td>${sum(V.map((v, j) => j)).toLocaleString()}</td></tr></tfoot></table></div>`;
+
+  /* balance: one row per characteristic, one dot per video (its mean minus the other videos', in SD) */
+  const ext = Math.max(0, ...S.rows.map((r) => Math.max(Math.abs(r.lo || 0), Math.abs(r.hi || 0))));
+  /* the axis: every dot and band fits (up to 2 SD); ticks a whole number of steps each side of 0 */
+  const dmax = Math.max(0, ...S.rows.flatMap((r) => r.d.filter((x) => x != null).map(Math.abs)));
+  const R = [0.5, 0.75, 1, 1.5, 2].find((x) => x >= Math.max(dmax * 1.05, ext * 1.15)) || 2;
+  const step = R <= 0.75 ? 0.25 : 0.5, nStep = Math.round(R / step);
+  const X = (d) => 50 + (50 * Math.max(-R, Math.min(R, d))) / R;
+  const ticks = [];
+  for (let k = -nStep; k <= nStep; k++) ticks.push(k * step);
+  const tickLines = ticks.map((v) => `<i class="bal-t${v === 0 ? " z" : ""}" style="left:${X(v)}%"></i>`).join("");
+  let plot = "", lastGroup = "";
+  BAL.rows.forEach((def, i) => {
+    const r = S.rows[i];
+    if (!r) return;
+    if (def.group !== lastGroup) { plot += `<div class="bal-g">${esc(def.group)}</div>`; lastGroup = def.group; }
+    const rank = (j) => (j === pickArm ? 2 : isSig(r.p[j]) ? 1 : 0);       // picked and flagged dots on top
+    const dots = r.d.map((d, j) => j).filter((j) => r.d[j] != null).sort((a, b) => rank(a) - rank(b))
+      .map((j) => `<i class="dot${isSig(r.p[j]) ? " sig" : ""}${j === pickArm ? " sel" : ""}${Math.abs(r.d[j]) > R ? " out" : ""}" data-j="${j}" style="left:${X(r.d[j]).toFixed(2)}%"></i>`).join("");
+    const band = r.lo != null && r.hi != null ? `<i class="bal-band" style="left:${X(r.lo).toFixed(2)}%;width:${(X(r.hi) - X(r.lo)).toFixed(2)}%"></i>` : "";
+    const bad = isSig(r.p_joint);
+    plot += `<span class="bal-l">${esc(def.label)}</span><span class="bal-s" data-r="${i}">${band}${tickLines}${dots}</span>
+      <span class="bal-p${bad ? " bad" : ""}">${bad ? "⚠" : '<b class="okc">✓</b>'} ${fmtP(r.p_joint)}</span>`;
+  });
+  const tickLabel = (v) => (v === 0 ? "0" : signed(v).replace(/0$/, ""));
+  const axis = `<span class="bal-x"></span><span class="bal-axis">${ticks.map((v, k) =>
+    `<i class="${k === 0 ? "first" : k === ticks.length - 1 ? "last" : ""}" style="left:${X(v)}%">${tickLabel(v)}</i>`).join("")}</span><span></span>`;
+  const head = `<span class="bal-x"></span><span class="bal-h"><span>← lower</span><span>difference (SD)</span><span>higher →</span></span><span class="bal-h r">joint p</span>`;
+  const K = S.rows.filter((r) => r.p_joint != null).length, kBad = S.rows.filter((r) => isSig(r.p_joint)).length;
+  const ps = pickArm < 0 ? [] : S.rows.map((r) => r.p[pickArm]).filter((p) => p != null);
+  const picked = pickArm < 0 ? `<p class="small muted">Tap a video in the table, or a dot in the plot, to mark that video in every row.</p>`
+    : `<p class="bal-sel"><i class="dot sel"></i><b>${esc(vname(V[pickArm]))}</b> · ${S.arm_n[pickArm]} people · ${ps.filter(isSig).length} of ${ps.length}
+       characteristics differ at p &lt; 0.05 · all characteristics together: p = ${fmtP(S.arm_p[pickArm])} <button type="button" class="link small" data-clear>clear</button></p>`;
+  const an = S.arm_n.filter((x) => x > 0);
+  const open = store.get("ss_study_open") !== "0";
+  box.innerHTML = `<details class="box study"${open ? " open" : ""}><summary>Videos: participants and baseline balance
+      <span class="muted">· ${esc(S.label)}: ${S.n.toLocaleString()} people, ${Math.min(...an)}–${Math.max(...an)} per video ·
+      ${kBad ? `⚠ ${kBad} of ${K} characteristics p &lt; 0.05` : "✓ no characteristic p &lt; 0.05"} · overall p = ${fmtP(S.p_all)}</span></summary>
+    <div class="seg" role="group" aria-label="Sample">${BAL.stages.map((s) =>
+      `<button type="button" data-st="${s.key}" aria-pressed="${s.key === S.key}">${esc(s.label)}<b>${s.n.toLocaleString()}</b></button>`).join("")}</div>
+    <h4>Participants per video <span class="muted">${esc(S.label)}${S.key !== "saw" ? " · % = of those who saw that video" : ""}</span></h4>${grid}
+    <p class="small muted">Each person counted once, under the first video they reached (consented). <button type="button" class="link small" data-csv="videos">Download per video (CSV)</button></p>
+    <h4>Baseline balance across the ${V.length} videos <span class="muted">${esc(S.label)} · ${S.n.toLocaleString()} people</span></h4>
+    <div class="legend"><span><i class="dot"></i>one video</span><span><i class="dot sig"></i>that video differs, p &lt; 0.05</span>
+      <span><i class="band-sw"></i>95% range by chance (a video of average size)</span><span><i class="dot sel"></i>picked video</span></div>
+    <div class="bal${pickArm >= 0 ? " picking" : ""}">${head}${plot}${axis}</div>${picked}
+    <p class="small">Dots with p &lt; 0.05: <b>${S.n_sig}</b> of ${S.n_tests.toLocaleString()} (about ${Math.round(0.05 * S.n_tests)} expected by chance) ·
+      characteristics with joint p &lt; 0.05: <b>${kBad}</b> of ${K} (about ${(0.05 * K).toFixed(1)} by chance) · all characteristics and videos together: <b>p = ${fmtP(S.p_all)}</b></p>
+    <p class="small muted">Each dot is one video: its mean minus the mean of the other ${V.length - 1} videos, in standard deviations of this sample.
+      Gray band: where 95% of such differences fall when the videos are assigned at random (for a video of average size; a smaller
+      video varies more, so its own p decides its color). Joint p: are all ${V.length} video means equal?
+      p-values from ${Number(BAL.B || 0).toLocaleString()} random re-assignments of the videos (randomization inference). Counts are asinh;
+      indices are means of z-scores; games: only people shown the baseline games. <button type="button" class="link small" data-csv="balance">Download the balance table (CSV)</button></p></details>`;
+
+  const det = box.querySelector("details");
+  det.addEventListener("toggle", () => store.set("ss_study_open", det.open ? "1" : "0"));
+  box.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => {
+    stage = b.dataset.st; renderStudy(); $(`#studyPanel [data-st="${stage}"]`)?.focus();
+  });
+  box.querySelectorAll(".vc").forEach((b) => b.onclick = () => pickVideo(+b.dataset.j, true));
+  box.querySelector("[data-clear]")?.addEventListener("click", () => pickVideo(-1));
+  box.querySelectorAll("[data-csv]").forEach((b) => b.onclick = () => studyCsv(b.dataset.csv));
+  /* hover or tap: the nearest dot in that row */
+  const bal = box.querySelector(".bal"), tip = $("#tip");
+  const near = (ev) => {
+    const s = ev.target.closest(".bal-s");
+    if (!s) return null;
+    const i = +s.dataset.r, r = S.rows[i], rc = s.getBoundingClientRect(), px = ev.clientX - rc.left;
+    let best = -1, bd = Infinity;
+    r.d.forEach((d, j) => {
+      if (d == null) return;
+      const dx = Math.abs((X(d) / 100) * rc.width - px);
+      if (dx < bd || (dx === bd && j === pickArm)) { bd = dx; best = j; }
+    });
+    return { s, i, j: bd <= 12 ? best : -1 };
+  };
+  bal.addEventListener("pointermove", (ev) => {
+    const h = near(ev);
+    bal.querySelectorAll(".dot.hov").forEach((x) => x.classList.remove("hov"));
+    if (!h || h.j < 0) { tip.hidden = true; return; }
+    const def = BAL.rows[h.i], r = S.rows[h.i], j = h.j;
+    h.s.querySelector(`.dot[data-j="${j}"]`)?.classList.add("hov");
+    const f = (x) => (x == null ? "–" : def.kind === "share" ? `${Math.round(100 * x)}%` : x.toFixed(2));
+    tip.innerHTML = `<b>${signed(r.d[j])} SD</b> · p = ${fmtP(r.p[j])}<br>${esc(vname(V[j]))}<br>${esc(def.label)}: ${f(r.m[j])} here,
+      ${f(otherVideos(r, j))} in the other videos · ${r.c[j]} people`;
+    tip.hidden = false; tip.style.left = `${Math.min(ev.clientX + 12, innerWidth - 250)}px`; tip.style.top = `${ev.clientY + 12}px`;
+  });
+  bal.addEventListener("pointerleave", () => { tip.hidden = true; bal.querySelectorAll(".dot.hov").forEach((x) => x.classList.remove("hov")); });
+  bal.addEventListener("click", (ev) => { const h = near(ev); if (h && h.j >= 0) pickVideo(h.j); });
+}
+function pickVideo(j, focus) {
+  pickArm = j === pickArm ? -1 : j;
+  $("#tip").hidden = true;
+  renderStudy();
+  if (focus) $(`#studyPanel .vc[data-j="${j}"]`)?.focus();
+}
+function studyCsv(kind) {
+  const V = D.videos, S = studyStage();
+  if (kind === "videos") {
+    download(`videos_${today()}.csv`, [["video", "messenger_gender", "messenger_type", "framing", "saw_video", "finished_main",
+      "fu2_done", "fu4_done", "sunni", "shia", "non_sect"],
+    ...V.map((v) => [v.block, v.gender, v.type, v.frame, v.saw, v.main, v.fu2, v.fu4, v.sunni, v.shia, v.nonsect])]);
+    return;
+  }
+  const rows = [["sample", "group", "characteristic", "video", "n_video", "mean_video", "mean_all", "sd_all", "diff_sd",
+    "p_video", "p_joint_characteristic", "p_video_all_characteristics"]];
+  D.balance.rows.forEach((def, i) => {
+    const r = S.rows[i];
+    V.forEach((v, j) => rows.push([S.label, def.group, def.label, v.block, r.c[j], r.m[j], r.mean, r.sd, r.d[j], r.p[j], r.p_joint, S.arm_p[j]]));
+  });
+  download(`balance_${S.key}_${today()}.csv`, rows);
 }
 
 /* ---- tabs + list ---- */

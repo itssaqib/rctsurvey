@@ -496,6 +496,7 @@ def main():
     # ---------------- statuses
     people = []
     hist = {}                 # each person's whole call history (their "calls" keep only the last 8 entries)
+    person_at = {}            # state index -> the person's record
     pid_of = state.participant_id.to_dict()
     nums = {}                 # every number that leads to a person (new number, same person, second registration)
     for ph, k in known.items():
@@ -513,6 +514,21 @@ def main():
         # the other numbers this person used: the portal's search finds them by these too
         p["other_phones"] = sorted(nums.get(i, set()) - {p["phone"], p["old_phone"]})
         people.append(p)
+        person_at[i] = p
+
+    # ---------------- ADMIN only: participants by video and baseline balance across the 30 videos (balance.py,
+    # aggregates only). The tracker never depends on it: on any error the panels are left out, with a warning.
+    def home(i):
+        for _ in range(5):                    # a second ID folded into its first (merged / same person)
+            i = merged.get(i, same.get(i, i))
+        return person_at.get(i)
+    try:
+        import balance
+        study = balance.panels(cat["main"], timers, [v["block"] for v in CFG.get("video_seconds", [])],
+                               {rid: home(i) for w, rid, i, *_ in links if w == "main" and home(i)})
+    except Exception as ex:
+        study = {"summary": [f"video panels skipped: {ex!r}"]}
+        print("  WARNING: video panels skipped:", repr(ex))
 
     # ---------------- save state (backup first)
     if os.path.exists(STATE):
@@ -549,7 +565,8 @@ def main():
                enumerators=ENUS, split=SPLIT, targets={e: target(e) for e in ENUS}, unmatched=unmatched,
                fu_before_main=[dict({k: v for k, v in x.items() if k != "i"}, pid=pid_of[x["i"]],
                                     enumerator=state.at[x["i"], "enumerator"]) for x in early],
-               merged=[{"pid": pid_of[j], "into": pid_of[i]} for j, i in {**merged, **same}.items()])
+               merged=[{"pid": pid_of[j], "into": pid_of[i]} for j, i in {**merged, **same}.items()],
+               **{k: v for k, v in study.items() if k in ("videos", "balance")})
     # PAY login (payment firm): only people who completed a follow-up; payment details, no survey answers.
     # Their history is the one their enumerator sees, all of it (not only the last 8 entries): enumerators write
     # a corrected account number or account title in a note there (team request, 8 Dec)
@@ -594,6 +611,7 @@ def main():
              f"High priority: {int((df.hp != '').sum())}   (2-week closes within {CFG.get('hp_days', 3)} days: "
              f"{int((df.hp == 'fu2_closing').sum())}; 2-week missed, 4-week open, has answered or not yet contacted: "
              f"{int((df.hp == 'fu2_missed').sum())})", "",
+             "Videos (ADMIN panel): " + "\n  ".join(study.get("summary", [])), "",
              "Per enumerator: people / full / partial / 2-wk done / 4-wk done / call today / high priority"]
     for e in ENUS:
         d = df[df.enumerator == e]

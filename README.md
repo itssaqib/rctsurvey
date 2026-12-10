@@ -6,7 +6,7 @@ A phone-friendly web page with three kinds of login:
 |---|---|---|
 | ENU01 … ENU10 (+ split logins such as ENU06B) | enumerators | only their own participants: status, what to do next, Call / WhatsApp / SMS, call log |
 | PAY | payment firm (CANE Technologies) | only people whose payment is due or done: amount, method, account number, and their call history with the enumerator's notes (e.g. a corrected account number); marks payments as paid |
-| ADMIN | research team | everyone, per-enumerator table, problem flags |
+| ADMIN | research team | everyone, per-enumerator table, problem flags, participants per video and baseline balance across the 30 videos |
 
 ## How it works — two kinds of information, two ways of updating
 
@@ -240,12 +240,29 @@ link filled before they joined. It does not count for their status or payment, i
 outcomes are analysed for full + partial compliance; missing post-video items of
 partial compliers are attrition for the immediate outcomes only.
 
+**Videos panel (ADMIN only, team request 11 Dec).** `balance.py`, run by `update.py`, puts two things in the
+ADMIN file only (enumerators and PAY never get them), as aggregates (counts and means per video, no person's
+answers):
+* *Participants per video*: messenger (gender, type) by framing. Each person counts once, under the video of
+  their first consented main-survey response that reached a video page (the arm the analysis uses).
+* *Baseline balance across the 30 videos*: one row per characteristic (background, religion and media, and the
+  baseline attitudes, transactions and contacts asked before the video), one dot per video = its mean minus the
+  mean of the other 29 videos, in SD of the sample. Gray band = where 95% of such differences fall by chance
+  (a video of average size); a red dot = that video differs at p < 0.05; joint p per row = are all 30 means
+  equal. Tap a video (table or dot) to mark it in every row, with its own test over all characteristics.
+  p-values come from 2,000 random re-assignments of the videos (randomization inference, fixed seed). With 840
+  dots, about 42 red dots and about 1.4 rows with joint p < 0.05 are expected by chance alone.
+
+One row of buttons switches both between four samples: saw a video, finished the main survey, 2-week done,
+4-week done (imbalance only in the follow-up samples would point to attrition that differs by video). Both
+download as CSV. If `balance.py` fails, the update still runs: the panel is left out and the log says why.
+
 ## Publishing (PowerShell, one command at a time)
 
 ```
 cd D:\Research\DavidKhanHussain_Sunni-Shia\tracker
 python update.py
-git add update.py config.json README.md apps_script docs
+git add update.py balance.py config.json README.md apps_script docs
 git commit -m "update"
 git push
 ```
