@@ -650,8 +650,17 @@ def load_call_log(sec):
             with urllib.request.urlopen(q, timeout=60) as resp:
                 rows = json.loads(resp.read().decode("utf-8")).get("rows", [])
             print(f"  read call log from Google Sheet: {len(rows)} entries")
-        except Exception as ex:  # keep working offline
-            print("  WARNING: could not read the online call log:", ex)
+        except Exception as ex:
+            rows, err = [], ex
+        else:
+            err = None if rows else "the Sheet returned no entries"
+        # Without the call log every payment shows as due and no call is shown (14 Dec, no internet): stop before
+        # anything is written. --offline builds the files anyway, for local tests only: never publish those.
+        if err is not None:
+            if "--offline" not in sys.argv:
+                sys.exit(f"STOPPED: could not read the online call log ({err}). Nothing was written. Check the "
+                         "internet connection and run update.py again.")
+            print("  WARNING (--offline): could not read the online call log:", err)
     for f in glob.glob(P("inputs", "call_log*.csv")):
         rows += pd.read_csv(f, dtype=str, keep_default_na=False).to_dict("records")
     out, seen = {}, set()

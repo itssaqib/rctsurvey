@@ -267,6 +267,9 @@ git commit -m "update"
 git push
 ```
 If the push is rejected: `git pull --rebase`, then `git push` again.
+If `update.py` stops with "could not read the online call log", nothing was written: check the internet
+connection and run it again. (On 14 Dec a run without internet showed every payment as due and no calls;
+since then it stops instead. `--offline` builds the files anyway, for local tests only: never publish those.)
 
 ## Changing things
 
