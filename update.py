@@ -552,8 +552,13 @@ def main():
     # an enumerator sees only the calls of their own login (or its split pair) and payments: a second ID
     # folded in from another enumerator's list (same_person.csv) must never show who else called the person
     own_calls = lambda calls, e: [c for c in calls if c.get("enumerator") not in ENUS or slot(c["enumerator"]) == slot(e)]
+    # their files also leave out payments logged under an ID of another list (the entry carries that ID), and
+    # "owner", the list a person was on when the entry was written
+    list_of = dict(zip(state.participant_id, state.enumerator))
+    own_log = lambda calls, e: [{k: v for k, v in c.items() if k != "owner"} for c in own_calls(calls, e)
+                                if slot(list_of.get(c.get("participant_id"), e)) == slot(e)]
     for e in ENUS:
-        view = lambda p: dict({k: v for k, v in p.items() if k not in hidden_admin}, calls=own_calls(p["calls"], e))
+        view = lambda p: dict({k: v for k, v in p.items() if k not in hidden_admin}, calls=own_log(p["calls"], e))
         mine = [view(p) for p in people if p["enumerator"] == e]
         # the other login of a split pair (same enumerator, second WhatsApp number): found by search only, for
         # someone who writes to the other number; the card says which login to log the call in
@@ -568,8 +573,8 @@ def main():
                merged=[{"pid": pid_of[j], "into": pid_of[i]} for j, i in {**merged, **same}.items()],
                **{k: v for k, v in study.items() if k in ("videos", "balance")})
     # PAY login (payment firm): only people who completed a follow-up; payment details, no survey answers.
-    # Their history is the one their enumerator sees, all of it (not only the last 8 entries): enumerators write
-    # a corrected account number or account title in a note there (team request, 8 Dec)
+    # Their history is the one their enumerator sees, all of it (not only the last 8 entries), plus every payment
+    # to the person: enumerators write a corrected account number or account title in a note there (team request, 8 Dec)
     pay_keep = ("pid", "enumerator", "name", "phone", "district", "province", "compliance",
                 "fu2_status", "fu2_date", "fu4_status", "fu4_date", "pay2", "pay4")
     payers = [dict({k: p[k] for k in pay_keep}, calls=own_calls(hist[p["pid"]], p["enumerator"]))
@@ -782,8 +787,8 @@ def build_person(i, s, mains, fu2, fu4, logs, number=None, reopen="", stop=""):
     def pay(w, amount):
         rec = fu_rec[w]
         paid = [l for l in logs if l.get("outcome") == f"paid_{w}"]
-        if paid:
-            p = paid[-1]
+        if paid:                                 # paid under two IDs of one person: the payment under this ID
+            p = ([l for l in paid if not l.get("other_id")] or paid)[-1]
             return dict(status="paid", amount=p.get("amount") or amount, date=str(p.get("time", ""))[:10],
                         ref=p.get("reference", ""), method=p.get("method", ""), number=p.get("pay_number", ""))
         if rec and rec["done"]:

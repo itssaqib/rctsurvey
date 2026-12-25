@@ -182,7 +182,8 @@ Checks). Deleting the line undoes it.
 to `state/same_person.csv` (`keep_id,other_id,date,note`) and run `update.py`. `other_id` is folded
 into `keep_id`: survey answers from either number count for `keep_id`, now and in later waves; its
 call history is shown there, marked with the other ID (an enumerator's login shows only the calls that
-enumerator logged, never another enumerator's; ADMIN sees all); its numbers are found by search but
+enumerator logged and payments logged under an ID of their own list, never another enumerator's; ADMIN
+sees all); its numbers are found by search but
 not shown on the card (some are only typos); the contact number and enumerator stay those of `keep_id`. `other_id` can also be a phone number that is not in the study (a follow-up typed with a
 wrong number): answers typed with it then count for `keep_id`. Deleting the line undoes it.
 
